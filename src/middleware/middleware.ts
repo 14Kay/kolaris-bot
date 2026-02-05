@@ -112,8 +112,14 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 			try {
 				const uinList = Array.isArray(uin) ? uin : [uin]
 				const { message } = ctx
+
+				// 确保 message 是数组
+				if (!Array.isArray(message)) {
+					throw new MiddlewareError('at', 'Message is not an array')
+				}
+
 				const atMessage = message.filter(msg =>
-					msg.type === 'at' && msg.qq !== 'all' && uinList.includes(msg.qq),
+					msg.type === 'at' && msg.qq !== 'all' && uinList.includes(msg.qq as number),
 				) as AtElem[]
 
 				if (atMessage.length > 0) {

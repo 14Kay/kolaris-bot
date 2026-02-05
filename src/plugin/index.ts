@@ -2,7 +2,7 @@ import Koa from 'koa'
 import koaBodyParser from 'koa-bodyparser'
 import KoaRouter from 'koa-router'
 import * as nodeCron from 'node-cron'
-import { WebSocketServer } from 'ws'
+import WebSocket, { WebSocketServer } from 'ws'
 /*
  * @Description: 插件系统
  * @Author: 14K
@@ -14,7 +14,7 @@ import type { Client, EventMap, GroupMessageEvent, PrivateMessageEvent, Sendable
 import type { DatabaseOptions } from 'classic-level'
 import type { Server as HttpServer } from 'node:http'
 import type { ScheduledTask } from 'node-cron'
-import type { ServerOptions, WebSocket } from 'ws'
+import type { ClientOptions, ServerOptions } from 'ws'
 import { PluginError } from './../utils'
 import { Database } from './leveldb'
 import type { Kolaris } from './../core/index'
@@ -27,6 +27,7 @@ export class Plugin {
 	private handlers: Map<string, Func[]> = new Map()
 	private httpServer: Map<string, HttpServer> = new Map()
 	private wsServers: Map<string, WebSocketServer> = new Map()
+	private wsClients: Set<WebSocket> = new Set()
 	private dbMap: Map<string, Database<any>> = new Map()
 	private cronTasks: ScheduledTask[] = []
 
@@ -206,6 +207,36 @@ export class Plugin {
 		this.wsServers.clear()
 	}
 
+	/**
+	 * 创建 WebSocket 客户端
+	 * @param url 连接地址
+	 * @param options 连接选项
+	 */
+	wsClient(url: string, options?: ClientOptions) {
+		const ws = new WebSocket(url, options)
+		this.wsClients.add(ws)
+
+		ws.on('close', () => {
+			this.wsClients.delete(ws)
+		})
+
+		ws.on('error', (err) => {
+			this.client.logger.error(`KolarisPlugin - WebSocket客户端`, `连接 ${url} 发生错误: ${err.message}`)
+		})
+
+		return ws
+	}
+
+	/**
+	 * 停止所有 WebSocket 客户端
+	 */
+	private stopAllWebSocketClients() {
+		for (const ws of this.wsClients) {
+			ws.close()
+		}
+		this.wsClients.clear()
+	}
+
 	getLevelDB<T = Record<string, string>>(location: string) {
 		if (!this.dbMap.has(location))
 			throw new PluginError(this.config.name, `数据库${location}不存在`)
@@ -267,6 +298,7 @@ export class Plugin {
 			this.removeListeners()
 			this.stopAllHttpServer()
 			this.stopAllWebSocketServers()
+			this.stopAllWebSocketClients()
 			this.closeAllLevelDB()
 			this.clearCronTasks()
 			if (this.cb)
