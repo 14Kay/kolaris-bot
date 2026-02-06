@@ -60,7 +60,7 @@ export class MessageMiddleware<T, D = object> implements IMiddleware<T> {
 	}
 
 	public run(context: T, callback?: (data: ProcessedData & D) => any) {
-		const ctx = context as Context<T>
+		const ctx = Object.create(context as object) as Context<T>
 		ctx.results = {}
 
 		const fn = compose(this.stack)

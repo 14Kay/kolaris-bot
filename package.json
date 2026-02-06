@@ -47,7 +47,7 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "lint": "eslint .",
-    "publish": "npm version patch && npm publish --access public",
+    "publish": "npm run build && npm version patch && npm publish --access public",
     "minor": "npm version minor && npm publish --access public",
     "major": "npm version major && npm publish --access public",
     "start": "esno src/index.ts",
