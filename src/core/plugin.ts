@@ -114,7 +114,7 @@ export async function disablePlugin(this: Kolaris, name: string) {
 	try {
 		const plugin = this.pluginActivedMap.get(name)
 		if (plugin && plugin instanceof Plugin) {
-			plugin.destroy()
+			await plugin.destroy()
 		}
 		deleteCache(path.join(this.pluginDir, name))
 		this.pluginActivedMap.delete(name)

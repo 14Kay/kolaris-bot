@@ -198,12 +198,27 @@ export class Plugin {
 	/**
 	 * 停止所有 WebSocket 服务器
 	 */
-	private stopAllWebSocketServers() {
+	/**
+	 * 停止所有 WebSocket 服务器
+	 */
+	private async stopAllWebSocketServers() {
+		const promises: Promise<void>[] = []
 		for (const [port, wss] of this.wsServers) {
-			wss.close(() => {
-				this.client.logger.info(`KolarisPlugin - WebSocket服务`, `WebSocket服务已关闭，端口：${port}`)
+			const p = new Promise<void>((resolve, _) => {
+				wss.close((err) => {
+					if (err) {
+						this.client.logger.error(`KolarisPlugin - WebSocket服务`, `WebSocket服务关闭失败，端口：${port}: ${err.message}`)
+						// 即使出错也resolve，避免阻塞其他服务的关闭
+						resolve()
+					} else {
+						this.client.logger.info(`KolarisPlugin - WebSocket服务`, `WebSocket服务已关闭，端口：${port}`)
+						resolve()
+					}
+				})
 			})
+			promises.push(p)
 		}
+		await Promise.all(promises)
 		this.wsServers.clear()
 	}
 
@@ -268,10 +283,23 @@ export class Plugin {
 		this.dbMap.delete(location)
 	}
 
-	private stopAllHttpServer() {
-		for (const [eventName, handlers] of this.httpServer) {
-			handlers.close(() => this.client.logger.info(`KolarisPlugin - HTTP服务`, `HTTP服务已关闭，端口：${eventName}`))
+	private async stopAllHttpServer() {
+		const promises: Promise<void>[] = []
+		for (const [port, server] of this.httpServer) {
+			const p = new Promise<void>((resolve) => {
+				server.close((err) => {
+					if (err) {
+						this.client.logger.error(`KolarisPlugin - HTTP服务`, `HTTP服务关闭失败，端口：${port}: ${err.message}`)
+					} else {
+						this.client.logger.info(`KolarisPlugin - HTTP服务`, `HTTP服务已关闭，端口：${port}`)
+					}
+					resolve()
+				})
+			})
+			promises.push(p)
 		}
+		await Promise.all(promises)
+		this.httpServer.clear()
 	}
 
 	private addListener(eventName: string, handler: Func) {
@@ -293,11 +321,11 @@ export class Plugin {
 		}
 	}
 
-	destroy() {
+	async destroy() {
 		try {
 			this.removeListeners()
-			this.stopAllHttpServer()
-			this.stopAllWebSocketServers()
+			await this.stopAllHttpServer()
+			await this.stopAllWebSocketServers()
 			this.stopAllWebSocketClients()
 			this.closeAllLevelDB()
 			this.clearCronTasks()
