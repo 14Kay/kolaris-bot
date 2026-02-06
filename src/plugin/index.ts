@@ -61,11 +61,11 @@ export class Plugin {
 		return this
 	}
 
-	onGroupMessage(callback: (data: GroupMessageEvent) => any) {
+	onGroupMessage(callback: (data: GroupMessageEvent) => void) {
 		return this.onMessage('group', callback)
 	}
 
-	onPrivateMessage(callback: (data: PrivateMessageEvent) => any) {
+	onPrivateMessage(callback: (data: PrivateMessageEvent) => void) {
 		return this.onMessage('private', callback)
 	}
 
