@@ -1,17 +1,15 @@
+import { createRequire } from 'node:module'
 import path from 'node:path'
-import fsExtra from 'fs-extra'
-import { Plugin } from './../plugin'
+import process from 'node:process'
+import * as fsExtra from 'fs-extra'
+import { createPluginContext } from './../plugin/context'
+import { PluginScope } from './../plugin/scope'
 import { getDirName, KolarisError } from './../utils'
-/*
- * @Description:
- * @Author: 14K
- * @Date: 2024-11-15 14:06:33
- * @LastEditTime: 2024-11-19 14:59:41
- * @LastEditors: 14K
- */
 import type { BotPlugin } from './../plugin/types'
 import type { Kolaris } from './index'
-import type { PluginInfo } from './types'
+import type { PluginInfo, PluginManifest, PluginRuntime } from './types'
+
+const require = createRequire(path.join(process.cwd(), 'package.json'))
 
 const resultTextMap = {
 	success: '插件载入成功',
@@ -25,42 +23,52 @@ const logError = function (this: Kolaris, message: string, error: Error) {
 	this.log(error.message, 'error')
 }
 
-/**
- * @description: 获取本地插件列表
- * @param {Kolaris} this
- * @return {*}
- */
 export async function getLocalPlugins(this: Kolaris) {
-	const pluginNameList = await getDirName(this.pluginDir)
-	const pluginList: PluginInfo[] = await Promise.all(
-		pluginNameList.map(async (name) => {
-			const pkgPath = path.join(this.pluginDir, name, 'package.json')
-			const config = await fsExtra.readJSON(pkgPath)
-			return { name, info: config }
-		}),
-	)
+	const pluginDirs = getDirName(this.pluginDir)
+	const pluginList: PluginInfo[] = []
+
+	for (const dir of pluginDirs) {
+		const pluginPath = path.join(this.pluginDir, dir)
+		const packagePath = path.join(pluginPath, 'package.json')
+		try {
+			const manifest = await fsExtra.readJSON(packagePath) as PluginManifest
+
+			pluginList.push({
+				id: dir,
+				dir,
+				path: pluginPath,
+				packagePath,
+				info: manifest,
+			})
+		} catch (error: any) {
+			this.log(`跳过插件目录 ${dir}: 无法读取 package.json (${error.message})`, 'warn')
+		}
+	}
+
 	return pluginList
 }
 
-/**
- * @description: bot启动后 恢复启用的插件
- * @param {Kolaris} this
- * @return {*}
- */
-
 export async function loadSavedPlugins(this: Kolaris) {
-	// 重置插件状态
 	this.pluginList.actived = []
 	this.pluginList.error = []
 
+	const localPlugins = await getLocalPlugins.call(this)
+	const pluginMap = new Map(localPlugins.map(plugin => [plugin.id, plugin]))
+
 	await Promise.all(
-		this.pluginList.enabled.map(async (plugin) => {
-			const pluginPath = path.join(this.pluginDir, plugin)
+		this.pluginList.enabled.map(async (pluginId) => {
+			const plugin = pluginMap.get(pluginId)
+			if (!plugin) {
+				this.pluginList.error.push(pluginId)
+				this.log(`启用插件失败: 未找到插件 ${pluginId}`, 'error')
+				return
+			}
+
 			try {
-				await enablePlugin.call(this, pluginPath, plugin)
-				this.pluginList.actived.push(plugin)
+				await enablePlugin.call(this, plugin)
+				this.pluginList.actived.push(plugin.id)
 			} catch {
-				this.pluginList.error.push(plugin)
+				this.pluginList.error.push(plugin.id)
 			}
 		}),
 	)
@@ -72,55 +80,65 @@ export async function loadSavedPlugins(this: Kolaris) {
 	}
 }
 
-/**
- * @description: 启用单个
- * @param {Kolaris} this
- * @param {string} pluginPath
- * @param {string} name
- * @return {*}
- */
-export async function enablePlugin(this: Kolaris, pluginPath: string, name: string) {
-	this.log(`正在载入插件: ${name} ...`)
+export async function enablePlugin(this: Kolaris, plugin: PluginInfo) {
+	const { id, info, path: pluginPath } = plugin
+	this.log(`正在载入插件: ${id} ...`)
+	const scope = new PluginScope({ name: id, logger: this.logger })
+
 	try {
-		const _plugin = await require(pluginPath)
-		const plugin: BotPlugin = _plugin.default || _plugin
-		const pkg = path.join(pluginPath, 'package.json')
-		const hasPkg = await fsExtra.pathExists(pkg)
-		const config: PluginInfo['info'] = hasPkg
-			? await fsExtra.readJSON(pkg)
-			: {}
-		if (plugin) {
-			const pluginInstance = plugin.setup(this, config)
-			this.pluginActivedMap.set(name, pluginInstance)
-			return this.log(`${resultTextMap.success}: ${name}`)
+		if (this.pluginActivedMap.has(id))
+			await disablePlugin.call(this, id)
+
+		if (info.type === 'module') {
+			throw new KolarisError(`插件 ${id} 是 ESM/module 类型。Node 原生 ESM 不能在同一进程内可靠卸载，请将插件构建为 CommonJS。`)
 		}
+
+		const _plugin = require(pluginPath)
+		const pluginModule: BotPlugin = _plugin.default || _plugin
+		if (!pluginModule?.setup)
+			throw new KolarisError(`插件 ${id} 缺少 setup(ctx) 方法`)
+
+		const ctx = createPluginContext({
+			bot: this,
+			name: id,
+			config: info,
+			scope,
+		})
+		const setupResult = await pluginModule.setup(ctx, info)
+		const runtime: PluginRuntime = {
+			id,
+			info: plugin,
+			config: info,
+			scope,
+			setupResult,
+			dispose: async () => {
+				if (setupResult && typeof (setupResult as any).dispose === 'function')
+					await (setupResult as any).dispose()
+				await scope.close()
+			},
+		}
+		this.pluginActivedMap.set(id, runtime)
+		return this.log(`${resultTextMap.success}: ${id}`)
 	} catch (e: any) {
-		logError.call(this, `${resultTextMap.error}: ${name}`, e)
-		if (this.pluginActivedMap.has(name)) {
-			this.pluginActivedMap.delete(name)
-		}
+		await scope.close()
+		logError.call(this, `${resultTextMap.error}: ${id}`, e)
+		this.pluginActivedMap.delete(id)
 		throw new KolarisError(e.message)
 	}
 }
 
-/**
- * @description: 禁用一个插件
- * @param {Kolaris} this
- * @param {string} name
- * @return {*}
- */
-export async function disablePlugin(this: Kolaris, name: string) {
-	this.log(`正在卸载插件: ${name}`)
+export async function disablePlugin(this: Kolaris, id: string) {
+	this.log(`正在卸载插件: ${id}`)
 	try {
-		const plugin = this.pluginActivedMap.get(name)
-		if (plugin && plugin instanceof Plugin) {
-			await plugin.destroy()
-		}
-		deleteCache(path.join(this.pluginDir, name))
-		this.pluginActivedMap.delete(name)
-		return this.log(`${resultTextMap.uninstallSuccess}: ${name}`)
+		const runtime = this.pluginActivedMap.get(id)
+		if (runtime)
+			await runtime.dispose()
+		if (runtime)
+			deleteCache(runtime.info.path)
+		this.pluginActivedMap.delete(id)
+		return this.log(`${resultTextMap.uninstallSuccess}: ${id}`)
 	} catch (e: any) {
-		logError.call(this, `${resultTextMap.uninstallError}: ${name}`, e)
+		logError.call(this, `${resultTextMap.uninstallError}: ${id}`, e)
 		throw new KolarisError(e.message)
 	}
 }
@@ -133,22 +151,17 @@ export function deleteCache(modulePath: string) {
 		if (!mod)
 			return
 
-		// 递归删除子模块引用，防止内存泄漏
 		if (mod.children) {
 			mod.children.forEach((child) => {
-				// 确保只删除属于该插件目录下的模块
-				if (child.id.startsWith(path.dirname(mod.id))) {
+				if (child.id.startsWith(path.dirname(mod.id)))
 					deleteCache(child.id)
-				}
 			})
 		}
 
-		// 从父模块中移除引用
 		if (mod.parent) {
 			const idx = mod.parent.children.indexOf(mod)
-			if (idx >= 0) {
+			if (idx >= 0)
 				mod.parent.children.splice(idx, 1)
-			}
 		}
 
 		delete require.cache[resolvedPath]

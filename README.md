@@ -30,37 +30,71 @@ new Kolaris({
 		sign_api_addr: xxx,
 		ignore_self: false,
 	},
+	renderer: {
+		pool: { max: 4 },
+		defaultViewport: { width: 800, height: 600, deviceScaleFactor: 2 },
+	},
 }).start()
 ```
+
 ## 插件写法
 
+插件运行时默认使用 CommonJS 加载，以便在同一进程内通过 `require.cache` 可靠卸载。插件源码可以使用 TypeScript/现代语法开发，再构建为 CJS。
+
 ```typescript
-import { defineBotPlugin, MessageMiddleware, Plugin } from 'kolaris-bot'
+import { defineBotPlugin } from 'kolaris-bot'
 
 export default defineBotPlugin({
-	setup: (client, config) => {
-		const plugin = new Plugin(client, config)
-		plugin.onGroupMessage(
-			(data: GroupMessageEvent) => {
-				// 使用消息处理中间件
-				new MessageMiddleware<GroupMessageEvent>()
-					.startsWith('查信息')
-					.equal()
-					.getAt()
-					.getText()
-				// 还有更多...
-					.run(data, async ({ atList, restText }) => {
-						// logic here
-					})
+	setup(ctx) {
+		ctx.command('ping')
+			.group()
+			.use(event => event.reply('pong'))
 
-				// OR your code
-			},
-		)
-		return plugin
+		ctx.message
+			.groupId(369877448)
+			.equal('/status')
+			.use(async (event) => {
+				await event.reply('ok')
+			})
 	},
 })
 ```
-> Note：插件目前仅支持 commonjs 并不支持esm
+
+### HTML 渲染发图
+
+HTML 渲染由 Kolaris 核心懒加载 Puppeteer，并使用页面池复用资源。插件只需要调用 `replyHtml()`：
+
+```typescript
+export default defineBotPlugin({
+	setup(ctx) {
+		ctx.command('card').use(async (event) => {
+			await event.replyHtml(`
+				<body style="margin:0;padding:32px;font-family:sans-serif">
+					<h1>Kolaris</h1>
+					<p>HTML to image</p>
+				</body>
+			`, {
+				viewport: { width: 640, height: 360 },
+				selector: 'body',
+			})
+		})
+	},
+})
+```
+
+### 生命周期
+
+通过 `ctx` 注册的资源会在插件卸载时自动清理：
+
+- `ctx.on.*` 消息监听
+- `ctx.cron()` 定时任务
+- `ctx.timeout()` / `ctx.interval()`
+- `ctx.http.server()`
+- `ctx.ws.server()` / `ctx.ws.client()`
+- `ctx.db.level()`
+- `ctx.dispose()` 自定义清理函数
+
+普通 Node ESM 插件不会在同一进程内承诺彻底热卸载；如需 ESM 热卸载，应使用未来的独立进程/worker 隔离运行时。
 
 ## License
 
