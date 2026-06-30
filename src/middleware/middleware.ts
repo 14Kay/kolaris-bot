@@ -1,11 +1,4 @@
 import minimist from 'minimist'
-/*
- * @Description: 消息处理中间件
- * @Author: 14K
- * @Date: 2024-11-14 12:07:24
- * @LastEditTime: 2024-11-21 18:32:49
- * @LastEditors: 14K
- */
 import type { AtElem, GroupMessageEvent, ImageElem, MessageElem, PrivateMessageEvent } from '@14kay/icqq-plus'
 import type { ParsedArgs } from 'minimist'
 import { getTargetType } from './../utils'
@@ -46,11 +39,11 @@ export type MessageTypeMap = {
 
 type Context<T> = T & { results: ProcessedData }
 
-export class MessageMiddleware<T> implements IMiddleware<T> {
+export class MessageMiddleware<T, D = object> implements IMiddleware<T> {
 	stack: TMiddleware<T>[] = []
 
 	static create<T>(...middlewares: TMiddleware<T>[]) {
-		return new MessageMiddleware(...middlewares)
+		return new MessageMiddleware<T>(...middlewares)
 	}
 
 	constructor(...middlewares: TMiddleware<T>[]) {
@@ -66,8 +59,8 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 		this.stack.push(middleware)
 	}
 
-	public run(context: T, callback?: (data: ProcessedData) => any) {
-		const ctx = context as Context<T>
+	public run(context: T, callback?: (data: ProcessedData & D) => any) {
+		const ctx = Object.create(context as object) as Context<T>
 		ctx.results = {}
 
 		const fn = compose(this.stack)
@@ -75,7 +68,7 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 		return fn(ctx as any).then((completed) => {
 			// 只有当所有中间件都成功执行（completed === true）时才触发 callback
 			if (completed && callback)
-				return callback(ctx.results)
+				return callback(ctx.results as ProcessedData & D)
 			if (completed)
 				return ctx.results
 			// 中间件链被中断（有中间件没有调用 next），返回空
@@ -90,6 +83,9 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			try {
 				const { message } = ctx
+				if (!Array.isArray(message)) {
+					throw new MiddlewareError('blackWords', 'Message is not an array')
+				}
 				const textMessage = getTargetType(message, 'text').map(elem => elem.text.trim()).join('')
 				if (Array.isArray(words) && words.includes(textMessage)) {
 					throw new MiddlewareError('blackWords', 'Message contains black words')
@@ -103,17 +99,23 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 				throw new MiddlewareError('blackWords', e.message)
 			}
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { blackWord: string }>
 	}
 
-	at(uin: number | number[]) {
+	at(uin: number | number[]): MessageMiddleware<T, D & { at: number[] }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			try {
 				const uinList = Array.isArray(uin) ? uin : [uin]
 				const { message } = ctx
+
+				// 确保 message 是数组
+				if (!Array.isArray(message)) {
+					throw new MiddlewareError('at', 'Message is not an array')
+				}
+
 				const atMessage = message.filter(msg =>
-					msg.type === 'at' && msg.qq !== 'all' && uinList.includes(msg.qq),
+					msg.type === 'at' && msg.qq !== 'all' && uinList.includes(msg.qq as number),
 				) as AtElem[]
 
 				if (atMessage.length > 0) {
@@ -125,14 +127,17 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 				throw new MiddlewareError('at', e.message)
 			}
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { at: number[] }>
 	}
 
-	equal(text: string | string[]) {
+	equal(text: string | string[]): MessageMiddleware<T, D & { equal: string }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			try {
 				const { message } = ctx
+				if (!Array.isArray(message)) {
+					throw new MiddlewareError('blackWords', 'Message is not an array')
+				}
 				const textMessage = getTargetType(message, 'text').map(elem => elem.text.trim()).join('')
 				if (Array.isArray(text)) {
 					if (text.includes(textMessage)) {
@@ -148,14 +153,17 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 				throw new MiddlewareError('equal', e.message)
 			}
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { equal: string }>
 	}
 
-	reg(reg: RegExp) {
+	reg(reg: RegExp): MessageMiddleware<T, D & { reg: RegExpMatchArray }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			try {
 				const { message } = ctx
+				if (!Array.isArray(message)) {
+					throw new MiddlewareError('reg', 'Message is not an array')
+				}
 				const textMessage = getTargetType(message, 'text')
 					.map(elem => elem.text.trim())
 					.join('')
@@ -169,10 +177,10 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 				throw new MiddlewareError('reg', e.message)
 			}
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { reg: RegExpMatchArray }>
 	}
 
-	group(groups: number[] | number) {
+	group(groups: number[] | number): MessageMiddleware<T, D & { group_id: number }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & GroupMessageEvent
 			try {
@@ -185,14 +193,17 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 				throw new MiddlewareError('group', e.message)
 			}
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { group_id: number }>
 	}
 
-	hongbao() {
+	hongbao(): MessageMiddleware<T, D & { hongbao: MessageElem[] }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			try {
 				const { message } = ctx
+				if (!Array.isArray(message)) {
+					throw new MiddlewareError('hongbao', 'Message is not an array')
+				}
 				const hongbaoMessage = getTargetType(message, 'hongbao')
 				if (hongbaoMessage.length !== 0) {
 					ctx.results.hongbao = hongbaoMessage
@@ -202,10 +213,10 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 				throw new MiddlewareError('hongbao', e.message)
 			}
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { hongbao: MessageElem[] }>
 	}
 
-	sender(uin: number | number[]) {
+	sender(uin: number | number[]): MessageMiddleware<T, D & { sender: number }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			try {
@@ -222,10 +233,10 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 			}
 		})
 
-		return this
+		return this as unknown as MessageMiddleware<T, D & { sender: number }>
 	}
 
-	getImage() {
+	getImage(): MessageMiddleware<T, D & { imageList: ImageElem[] }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			const { message } = ctx
@@ -237,24 +248,30 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 			ctx.results.imageList = []
 			return next()
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { imageList: ImageElem[] }>
 	}
 
-	getText() {
+	getText(): MessageMiddleware<T, D & { text: string }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			const { message } = ctx
+			if (!Array.isArray(message)) {
+				throw new MiddlewareError('getText', 'Message is not an array')
+			}
 			const textMessage = getTargetType(message, 'text').map(elem => elem.text.trim()).join('')
 			ctx.results.text = textMessage || ''
 			return next()
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { text: string }>
 	}
 
-	getAt() {
+	getAt(): MessageMiddleware<T, D & { atList: number[] }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			const { message } = ctx
+			if (!Array.isArray(message)) {
+				throw new MiddlewareError('getAt', 'Message is not an array')
+			}
 			const atMessage = getTargetType(message, 'at')
 			if (atMessage.length !== 0) {
 				const atUin = atMessage.filter(elem => elem.qq !== 'all').map(elem => elem.qq)
@@ -264,10 +281,10 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 			ctx.results.atList = []
 			return next()
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { atList: number[] }>
 	}
 
-	startsWith(prefix: string | string[]) {
+	startsWith(prefix: string | string[]): MessageMiddleware<T, D & { restText: string }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			try {
@@ -275,6 +292,9 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 					prefix = [prefix]
 				}
 				const { message } = ctx
+				if (!Array.isArray(message)) {
+					throw new MiddlewareError('blackWords', 'Message is not an array')
+				}
 				const textMessage = getTargetType(message, 'text').map(elem => elem.text.trim()).join('')
 
 				const matchedPrefix = prefix.find(pre => textMessage.startsWith(pre))
@@ -287,22 +307,25 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 				throw new MiddlewareError('startsWith', e.message)
 			}
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { restText: string }>
 	}
 
 	/**
-  * @description: 检查消息是否只有指定类型
-  * @param {string} types
-  * @param {Next} callback
-  * @return {*}
-  */
-	type(types: MessageElem['type'] | MessageElem['type'][]) {
+	 * @description: 检查消息是否只有指定类型
+	 * @param {string} types
+	 * @return {*}
+	 */
+	type(types: MessageElem['type'] | MessageElem['type'][]): MessageMiddleware<T, D & { type: MessageTypeMap }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			try {
-				if (!Array.isArray(types))
+				if (!Array.isArray(types)) {
 					types = [types]
+				}
 				const { message } = ctx
+				if (!Array.isArray(message)) {
+					throw new MiddlewareError('type', 'Message is not an array')
+				}
 				// 获取消息中的所有类型
 				const messageTypes = message.map((elem: MessageElem) => elem.type)
 				// 确保消息中的每个类型都在指定类型中，且消息没有多余的类型
@@ -318,21 +341,24 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 				throw new MiddlewareError('messageType', e.message)
 			}
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { type: MessageTypeMap }>
 	}
 
 	/**
 	 * @description: 检查消息是否包含指定类型
-	 * @param {string} types
 	 * @return {*}
 	 */
-	some(types: MessageElem['type'] | MessageElem['type'][]) {
+	some(types: MessageElem['type'] | MessageElem['type'][]): MessageMiddleware<T, D & { some: MessageTypeMap }> {
 		this.stack.push((context, next) => {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			try {
-				if (!Array.isArray(types))
+				if (!Array.isArray(types)) {
 					types = [types]
+				}
 				const { message } = ctx
+				if (!Array.isArray(message)) {
+					throw new MiddlewareError('some', 'Message is not an array')
+				}
 				const messageTypeCheckResult = Array.from(new Set(types)).every((type) => {
 					return message.some((elem: MessageElem) => elem.type === type)
 				})
@@ -346,10 +372,10 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 				throw new MiddlewareError('messageType', e.message)
 			}
 		})
-		return this
+		return this as unknown as MessageMiddleware<T, D & { some: MessageTypeMap }>
 	}
 
-	command(option: CommandOptions | CommandOptions[]) {
+	command(option: CommandOptions | CommandOptions[]): MessageMiddleware<T, D & { command: ParsedArgs }> {
 		if (!(Array.isArray(option))) {
 			option = [option]
 		}
@@ -360,6 +386,9 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
 			try {
 				const { message } = ctx
+				if (!Array.isArray(message)) {
+					throw new MiddlewareError('blackWords', 'Message is not an array')
+				}
 				const textMessage = getTargetType(message, 'text').map(elem => elem.text.trim()).join('')
 				const args = minimist(textMessage.split(/\s+/))
 				if (args.help) {
@@ -425,6 +454,21 @@ export class MessageMiddleware<T> implements IMiddleware<T> {
 			} catch (e: any) {
 				// callback && callback(e.message)
 				throw new MiddlewareError('command', e.message)
+			}
+		})
+		return this as unknown as MessageMiddleware<T, D & { command: ParsedArgs }>
+	}
+
+	private(): MessageMiddleware<T, D> {
+		this.stack.push((context, next) => {
+			const ctx = context as Context<T> & (GroupMessageEvent | PrivateMessageEvent)
+			try {
+				if (ctx.message_type !== 'private') {
+					throw new MiddlewareError('private', 'Message is not private')
+				}
+				return next()
+			} catch (e: any) {
+				throw new MiddlewareError('private', e.message)
 			}
 		})
 		return this

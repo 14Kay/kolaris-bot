@@ -11,12 +11,17 @@ import { getLocalPlugins, loadSavedPlugins } from './plugin'
  */
 import type { Kolaris } from './index'
 
+let processErrorHandlerInstalled = false
+
 export async function online(this: Kolaris) {
-	const errorHandler = (e: Error) => {
-		this.logger.error(e.message)
+	if (!processErrorHandlerInstalled) {
+		const errorHandler = (e: Error) => {
+			this.logger.error(e.message)
+		}
+		process.on('unhandledRejection', errorHandler)
+		process.on('uncaughtException', errorHandler)
+		processErrorHandlerInstalled = true
 	}
-	process.on('unhandledRejection', errorHandler)
-	process.on('uncaughtException', errorHandler)
 
 	this.on('message.private.friend', async (event) => {
 		new MessageMiddleware()
@@ -38,9 +43,12 @@ export async function online(this: Kolaris) {
 					description: '插件名称',
 					required: false,
 				},
-			], errMsg => event.reply(errMsg))
+			])
 			.run(event, async ({ command }) => {
 				return event.reply(await management.call(this, command?.c || command?.command, command?.p || command?.plugin) || '未知命令')
+			})
+			.catch((error) => {
+				return event.reply(error.message)
 			})
 	})
 
@@ -48,5 +56,5 @@ export async function online(this: Kolaris) {
 	const { error, success } = await loadSavedPlugins.call(this)
 	this.log(`共找到 ${pluginList.length} 个插件\n加载了 ${success} 个插件。\n加载失败 ${error} 个插件。`)
 	this.logger.info('Kolaris 初始化完成')
-	this.sendMessage2Masters(`Kolaris 初始化完成\n共找到 ${pluginList.length} 个插件\n加载了 ${success} 个插件。\n加载失败 ${error} 个插件。`)
+	await this.sendMessage2Masters(`Kolaris 初始化完成\n共找到 ${pluginList.length} 个插件\n加载了 ${success} 个插件。\n加载失败 ${error} 个插件。`)
 }

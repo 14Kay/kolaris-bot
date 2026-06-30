@@ -1,7 +1,7 @@
 {
   "name": "kolaris-bot",
   "type": "module",
-  "version": "0.1.23",
+  "version": "4.0.1",
   "packageManager": "pnpm@8.4.0",
   "description": "icqq bot 框架",
   "author": {
@@ -47,7 +47,7 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "lint": "eslint .",
-    "publish": "npm version patch && npm publish --access public",
+    "publish": "npm run build && npm version patch && npm publish --access public",
     "minor": "npm version minor && npm publish --access public",
     "major": "npm version major && npm publish --access public",
     "start": "esno src/index.ts",
@@ -70,6 +70,7 @@
     "koa-router": "^13.0.1",
     "minimist": "^1.2.8",
     "node-cron": "^3.0.3",
+    "puppeteer": "^25.2.1",
     "ws": "^8.18.0"
   },
   "devDependencies": {

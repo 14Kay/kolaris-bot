@@ -5,8 +5,8 @@
  * @LastEditTime: 2024-11-18 15:26:57
  * @LastEditors: 14K
  */
-import type { Kolaris } from './../../core'
-import type { Plugin } from './../index'
+import type { PluginContext } from './../context'
+import type { MaybePromise } from './../scope'
 
 export interface PluginConfig {
 	name?: string
@@ -14,11 +14,12 @@ export interface PluginConfig {
 	version?: string
 	description?: string
 	quote?: boolean
+	prefix?: string
 	blackGroups?: number[]
 	blackUsers?: number[]
 	[key: string]: any
 }
 
-export interface BotPlugin {
-	setup: (ctx: Kolaris, pluginConfig?: PluginConfig) => Plugin
+export interface BotPlugin<TConfig extends PluginConfig = PluginConfig> {
+	setup: (ctx: PluginContext<TConfig>, pluginConfig?: TConfig) => MaybePromise<void | { dispose?: () => MaybePromise<void> }>
 }

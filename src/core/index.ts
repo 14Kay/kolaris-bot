@@ -9,15 +9,17 @@
 import path from 'node:path'
 import process from 'node:process'
 import { Client } from '@14kay/icqq-plus'
-import fsExtra from 'fs-extra'
+import * as fsExtra from 'fs-extra'
+import type { ImageElem, Sendable } from '@14kay/icqq-plus'
 import type { Buffer } from 'node:buffer'
+import { RendererService } from './../render'
 import { KolarisError } from './../utils'
 import { online } from './online'
-import type { Plugin } from './../plugin'
-import type { KolarisConfig, PluginJson } from './types'
+import type { HtmlRenderOptions } from './../render'
+import type { KolarisConfig, PluginJson, PluginRuntime } from './types'
 
 export class Kolaris extends Client {
-	pluginActivedMap: Map<string, Plugin> = new Map()
+	pluginActivedMap: Map<string, PluginRuntime> = new Map()
 	/* 插件目录 */
 	pluginDir: string = ''
 	/* 插件信息 用于记录 并在bot重启后重载 */
@@ -30,6 +32,10 @@ export class Kolaris extends Client {
 	}
 
 	runAt: number = Date.now()
+	private renderer?: RendererService
+	private listenerInitialized = false
+	private shuttingDown = false
+
 	constructor(public kolarisConfig: KolarisConfig) {
 		const { config, uin, pluginDir } = kolarisConfig
 		super(uin, config)
@@ -41,16 +47,28 @@ export class Kolaris extends Client {
 		this.pluginDir = path.resolve(process.cwd(), pluginDir || 'plugins')
 	}
 
-	sendMessage2Masters(message: string) {
+	get render() {
+		if (!this.renderer)
+			this.renderer = new RendererService(this.kolarisConfig.renderer)
+		return this.renderer
+	}
+
+	async htmlToImage(html: string, options?: HtmlRenderOptions): Promise<Buffer> {
+		return this.render.htmlToImage(html, options)
+	}
+
+	async htmlToImageSegment(html: string, options?: HtmlRenderOptions): Promise<ImageElem> {
+		return this.render.htmlToImageSegment(html, options)
+	}
+
+	async sendMessage2Masters(message: Sendable) {
 		if (!this.kolarisConfig.master)
 			throw new KolarisError('You dont provide master uin')
 		if (Array.isArray(this.kolarisConfig.master)) {
-			this.kolarisConfig.master.forEach((uin) => {
-				this.sendPrivateMsg(uin, message)
-			})
+			await Promise.all(this.kolarisConfig.master.map(uin => this.sendPrivateMsg(uin, message)))
 			return
 		}
-		this.sendPrivateMsg(this.kolarisConfig.master, message)
+		await this.sendPrivateMsg(this.kolarisConfig.master, message)
 	}
 
 	// 保存插件列表到plugin.json
@@ -61,11 +79,10 @@ export class Kolaris extends Client {
 	// 保存单个插件的配置到package.json
 	async savePluginConfig() {
 		const tasks = []
-		for (const [name, plugin] of this.pluginActivedMap) {
-			const pkg = path.join(this.pluginDir, name, 'package.json')
+		for (const runtime of this.pluginActivedMap.values()) {
 			tasks.push((async () => {
-				if (await fsExtra.pathExists(pkg)) {
-					await fsExtra.writeJson(pkg, plugin.config, { spaces: 2 })
+				if (await fsExtra.pathExists(runtime.info.packagePath)) {
+					await fsExtra.writeJson(runtime.info.packagePath, runtime.config, { spaces: 2 })
 				}
 			})())
 		}
@@ -73,6 +90,10 @@ export class Kolaris extends Client {
 	}
 
 	initListener() {
+		if (this.listenerInitialized)
+			return
+		this.listenerInitialized = true
+
 		this.on('system.login.slider', () => {
 			const listenInput = () => {
 				process.stdin.once('data', (data: Buffer) => {
@@ -97,18 +118,31 @@ export class Kolaris extends Client {
 			})
 		})
 
-		process.on('SIGINT', async () => {
-			this.log('Kolaris is shutting down...', 'warn')
-			try {
-				await Promise.all([
-					this.savePluginFile(),
-					this.savePluginConfig(),
-				])
-			} catch (e) {
-				this.log(`Error during shutdown save: ${e}`, 'error')
-			}
+		process.once('SIGINT', async () => {
+			await this.shutdown()
 			process.exit()
 		})
+	}
+
+	async shutdown() {
+		if (this.shuttingDown)
+			return
+		this.shuttingDown = true
+		this.log('Kolaris is shutting down...', 'warn')
+		try {
+			await Promise.all([
+				this.savePluginFile(),
+				this.savePluginConfig(),
+			])
+			await Promise.all([...this.pluginActivedMap.values()].map(runtime => runtime.dispose()))
+			this.pluginActivedMap.clear()
+			if (this.renderer)
+				await this.renderer.close()
+		} catch (e) {
+			this.log(`Error during shutdown: ${e}`, 'error')
+		} finally {
+			this.shuttingDown = false
+		}
 	}
 
 	log(message: string, type: 'debug' | 'info' | 'warn' | 'error' | 'fatal' | 'mark' | 'trace' = 'info') {
